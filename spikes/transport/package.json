@@ -1,1 +1,1 @@
-{"name":"peerline-spike","private":true,"type":"module","engines":{"node":">=24"},"scripts":{"test":"node --disable-warning=ExperimentalWarning --test","demo":"node --disable-warning=ExperimentalWarning --test spike.test.mjs"}}
+{"name":"peerline-spike","private":true,"type":"module","engines":{"node":">=22.13.0"},"scripts":{"test":"node --disable-warning=ExperimentalWarning --test","demo":"node --disable-warning=ExperimentalWarning --test spike.test.mjs"}}
