@@ -105,3 +105,5 @@ messaging. The standalone enrollment attempt stopped before any enrollment
 because this runner blocked the daemon's Unix socket. That is an environment
 limit, not a product failure. Reason delivery latency, comparative onboarding,
 and restart behavior were not measured. [Versioned source and design](https://github.com/reason-machines/reason-network/blob/v0.12.17/DESIGN.md).
+
+See [the product gate](product-gate.md) for the cheaper substitutes and the stop conditions.
