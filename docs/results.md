@@ -32,3 +32,12 @@ upgrade; the current reproducible transport test uses Node 24.
 Not yet tested: human onboarding, native idle wake in either stock
 interactive client, two machines/accounts, internet or separate networks,
 provider/model reasoning, multi-session routing, or comparison by usage.
+
+## 2026-12-12 — clean Mac checkout
+
+Mac, Node 22.13.0, Python 3.14.7, Codex 0.174.0. Built-in SQLite works
+on this particular Node version. Loopback transport suite passed: seven round
+trips in 206–347 ms including CLI startup; restart-to-recovery 184 ms.
+Real stock Codex app-server discovered the inbox MCP tools without authentication
+or inference. The checked-out sender integration also passed on macOS using an
+independent local fixture. No model turn or physical second machine was tested.

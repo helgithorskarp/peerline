@@ -1,8 +1,7 @@
-"""Opt-in single-host real transport test, no models or external accounts."""
+"""Single-host real transport test, no models or external accounts."""
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,9 +9,8 @@ import unittest
 
 from test_adapter import Rpc, ROOT
 
-SRC = Path(os.getenv("PEERLINE_TEST_TRANSPORT","/tmp/peerline"))
+SRC = Path(os.getenv("PEERLINE_TEST_TRANSPORT", ROOT.parent / "transport")).resolve()
 
-@unittest.skipUnless((SRC/"client.mjs").is_file() and shutil.which("node"), "requires private Node prototype")
 class TestSender(unittest.TestCase):
     def test_request_followup_restart_and_revoke(self):
         with tempfile.TemporaryDirectory(prefix="peerline-live-fixtures-") as path:
