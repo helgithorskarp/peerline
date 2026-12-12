@@ -37,3 +37,5 @@ jobs:
         run: |
           python3 test_adapter.py
           python3 test_sender.py
+          python3 test_diagnostic_sender.py
+          python3 claude_acceptance.py wire

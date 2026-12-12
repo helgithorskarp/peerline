@@ -63,3 +63,22 @@ This checks real stock Codex MCP discovery with disposable state, no sign-in
 or model use. The `live` mode is a human-controlled fixture test. It asks before
 a fresh vendor login, leaves native per-tool prompts enabled, and reveals the
 expected random fact only after the session. Do not use real contacts or files.
+
+## Structured evidence mode
+
+The `--mode diagnostic` sender exposes only `peer_check` and
+`peer_read_check`. It validates the known schema, recomputes the verdict and
+digests, and reports the age of the claimed observation. It never forwards
+peer prose in this mode. Start an explicit recipient grant using `serve-check`
+for a designated synthetic fixture. The legacy fixture mode is synthetic only.
+Pair aliases still need an immutable relationship pin before real use.
+
+## Claude idle wake acceptance
+
+    python3 claude_acceptance.py wire
+
+The wire test checks the protocol against a stand-in host, not Claude itself.
+The `live` command requires an operator, a disposable profile and an
+explicitly approved vendor sign-in. Use the harness's separate local trigger
+only after the stock model is idle. Do not send another terminal prompt.
+Registration and notification are not proof that a model woke.
