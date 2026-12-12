@@ -41,3 +41,13 @@ trips in 206–347 ms including CLI startup; restart-to-recovery 184 ms.
 Real stock Codex app-server discovered the inbox MCP tools without authentication
 or inference. The checked-out sender integration also passed on macOS using an
 independent local fixture. No model turn or physical second machine was tested.
+
+### Live Codex preflight
+
+An ephemeral, ChatGPT-signed-in Codex 0.174.0 session with a read-only shell
+sandbox discovered the Peerline sender and attempted `peer_ask`. Stock Codex
+blocked the tool call because interactive approval was unavailable in
+`exec` mode. The fixture fact was not received; the process exiting zero is not
+evidence of success. No shell commands were run by the model. Next test with
+an ordinary interactive host and a narrow, explicitly approved fixture tool;
+keep the sandbox and don't relabel the message-sending tool as read-only.
