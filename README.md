@@ -1,6 +1,8 @@
 # Peerline — coding-agent collaboration experiment
 
 **Question:** Can I ask my coding agent to check something with the other engineer's agent, then get a trustworthy answer without either human relaying messages or resetting the connection?
+**Research outcome:** Standalone messenger development is paused. See the [matched-helper result](docs/product-gate.md#decision-after-the-matched-helper-test).
+
 
 This is a local development prototype, not a hosted service. Use synthetic data and disposable workspaces; do not point it at real project directories, existing agent sessions, or credentials.
 
