@@ -25,3 +25,5 @@ Start with [the setup preflight](DOCTOR.md): `python3 -B doctor.py`.
 
 This does not yet provide autonomous model-to-model operation or a cross-network
 installation. No model API keys are needed by any included test.
+
+For an isolated stock Codex fixture, see [the operator pilot](PILOT.md). No current accounts or settings are imported.
