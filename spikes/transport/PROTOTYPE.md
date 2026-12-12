@@ -10,7 +10,7 @@ setup time has been tested. This is **not** a deployable service or a product in
 
 ## Reproduce
 
-Node 24+ (built-in SQLite), zero packages; `npm test` runs on one machine, starts
+Node 22.13+ (built-in SQLite), zero packages; `npm test` runs on one machine, starts
 loopback-only relay and isolated clients, creates temporary private fixture and
 state, then cleans up. No API keys, existing agents, git repos, setup accounts,
 off-machine sockets or billable calls are used. `npm run demo` runs the same

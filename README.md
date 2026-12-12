@@ -12,9 +12,11 @@ Success requires real separately authenticated coding clients on separate comput
 
 ## What runs today
 
+Start with [the setup preflight](DOCTOR.md): `python3 -B doctor.py`.
+
 - [Transport spike](spikes/transport/PROTOTYPE.md): separate clients, one-time invitation,
   local encrypted mailbox, named contact, bounded fixture replies and revocation.
-  Run `cd spikes/transport && npm test` with Node 24+.
+  Run `cd spikes/transport && npm test` with Node 22.13+.
 - [Host spikes](spikes/hosts/README.md): scoped sender tools, fixed Claude wake wire,
   and inbox tool discovery by a real Codex app-server without model inference.
   Run `cd spikes/hosts && python3 test_adapter.py && python3 test_sender.py`.
