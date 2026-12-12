@@ -3,7 +3,6 @@ from datetime import datetime,timezone
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,7 +11,7 @@ import unittest
 from diagnostic_sender import CHECK, CORE_FIELDS, VERIFY_TEXT, digest, parse_answer
 from test_adapter import Rpc, ROOT
 
-TRANSPORT = Path(os.environ.get("PEERLINE_TEST_TRANSPORT","/tmp/peerline-check"))
+TRANSPORT = Path(os.environ.get("PEERLINE_TEST_TRANSPORT", ROOT.parent / "transport")).resolve()
 
 class TestSchema(unittest.TestCase):
     def test_reject_malformed_and_unstructured(self):
@@ -43,7 +42,6 @@ class TestSchema(unittest.TestCase):
                 self.assertIsNone(parse_answer(malformed,request,ms))
         self.assertIsNone(parse_answer(envelope,"b"*32,ms))
 
-@unittest.skipUnless((TRANSPORT/"diagnostic.mjs").exists() and shutil.which("node"),"needs diagnostic transport")
 class TestWire(unittest.TestCase):
     def test_structured_mode_mcp_across_live_loopback_processes(self):
         with tempfile.TemporaryDirectory(prefix="peerline-diagnostic-wire-") as d:
