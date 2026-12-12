@@ -90,3 +90,18 @@ outcome, not a dropped message.
 - If an alternative matches the workflow and trust guarantees, use or extend
   it instead of building another general-purpose mailbox. A pilot is not
   proof of mainstream adoption or a standard.
+
+## First baseline runtime observation
+
+Tested the official Reason Network v0.12.17 Linux release binary under
+throwaway HOME and isolated network/process namespaces. Verified its release
+SHA-256 before executing. The real stdio MCP tool list supports five actions:
+sending messages, reading an inbox, listing sessions, checking status, and
+asking the user. Its send API targets a session and accepts text and optional
+files; it has no built-in typed evidence query or freshness field.
+
+This does not rule out a constrained check implemented on top of its
+messaging. The standalone enrollment attempt stopped before any enrollment
+because this runner blocked the daemon's Unix socket. That is an environment
+limit, not a product failure. Reason delivery latency, comparative onboarding,
+and restart behavior were not measured. [Versioned source and design](https://github.com/reason-machines/reason-network/blob/v0.12.17/DESIGN.md).
