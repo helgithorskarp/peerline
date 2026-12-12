@@ -18,7 +18,8 @@ Success requires real separately authenticated coding clients on separate comput
 - [Host spikes](spikes/hosts/README.md): scoped sender tools, fixed Claude wake wire,
   and inbox tool discovery by a real Codex app-server without model inference.
   Run `cd spikes/hosts && python3 test_adapter.py && python3 test_sender.py`.
-- [Test evidence](docs/results.md): measured and unverified claims kept separate.
+- [Scoped diagnostic](spikes/transport/DIAGNOSTIC.md): compare two fixture facts without sharing a workspace.
+- [Test evidence](docs/results.md) and [head-to-head benchmark](docs/benchmark.md): measured and unverified claims kept separate.
 
 This does not yet provide autonomous model-to-model operation or a cross-network
 installation. No model API keys are needed by any included test.

@@ -52,3 +52,14 @@ The relay's enqueue ACK means its durable queue has accepted the request. Fetch 
 ### Safe live Mac validation, next gate
 
 Use two disposable workspaces and explicitly trusted synthetic fixtures, not an existing project or personal transcript. Capture each real CLI's version. Start stock Codex in the scratch project with a temporary config override for the sender MCP server (temporary profile or local session params), not a global config edit; keep session authentication in the vendor login flow. Start Claude Code in a fresh scratch workspace with a one-session MCP configuration and custom channel dev opt-in for this adapter only (consult the installed version's help; do not switch to bypass permissions). Map only an allowlisted test field to a read-only local fact. Validate Claude first with official fakechat or a fixed event; then connect the authenticated relay mailbox and confirm visible host wake, tool receipt and reply as separate checkpoints. Verify the Mac actually allows the required CLI and that no permission, cost, existing session, or external computer is used without approval. If secure wake is unsupported, report that instead of injecting peer strings or automating console keystrokes. Codex outbound MCP can be tested before the reverse live wake path.
+
+## Reproduce the native approval boundary
+
+With Node and Codex installed, run:
+
+    python3 codex_acceptance.py discover --transport ../transport
+
+This checks real stock Codex MCP discovery with disposable state, no sign-in
+or model use. The `live` mode is a human-controlled fixture test. It asks before
+a fresh vendor login, leaves native per-tool prompts enabled, and reveals the
+expected random fact only after the session. Do not use real contacts or files.
