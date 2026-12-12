@@ -41,6 +41,9 @@ function open() {
  PRAGMA journal_mode=WAL;
  CREATE TABLE IF NOT EXISTS account(id TEXT, auth TEXT, origin TEXT);
  CREATE TABLE IF NOT EXISTS contacts(alias TEXT PRIMARY KEY, pair TEXT UNIQUE, secret TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS pair_revocations(pair TEXT PRIMARY KEY, relayed INTEGER NOT NULL DEFAULT 0);
+ -- Old clients could mark a contact revoked only after the relay confirmed.
+ INSERT OR IGNORE INTO pair_revocations(pair,relayed) SELECT pair,1 FROM contacts WHERE revoked=1;
  CREATE TABLE IF NOT EXISTS outgoing(pair TEXT, id TEXT, payload TEXT, thread TEXT, field TEXT, at INTEGER, sent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(pair,id));
  CREATE TABLE IF NOT EXISTS receipts(pair TEXT, id TEXT, field TEXT, value TEXT, PRIMARY KEY(pair,id));
  CREATE TABLE IF NOT EXISTS handled(pair TEXT, id TEXT, thread TEXT, reply TEXT, PRIMARY KEY(pair,id));
@@ -48,6 +51,13 @@ function open() {
  const q=(s,...a)=>db.prepare(s).get(...a);
  const all=(s,...a)=>db.prepare(s).all(...a);
  const run=(s,...a)=>db.prepare(s).run(...a);
+ // This synchronous transaction orders local release checks and revoke across
+ // CLI processes. Never await network I/O with the database lock held.
+ const writeTransaction=fn=>{
+  db.exec('BEGIN IMMEDIATE');
+  try {const value=fn();db.exec('COMMIT');return value;}
+  catch (e){db.exec('ROLLBACK');throw e;}
+ };
  let me=q('SELECT * FROM account');
  verify(!me||me.origin===url.origin,'State directory belongs to another relay');
  async function rpc(path,data={}){
@@ -58,22 +68,86 @@ function open() {
   if (!r.ok) throw Object.assign(Error(value.error||'Relay rejected request'),{status:r.status});
   return value;
  }
+ const contact=alias=>q('SELECT * FROM contacts WHERE alias=?',alias);
+ const active=pair=>Boolean(q('SELECT 1 FROM contacts WHERE pair=? AND revoked=0',pair));
  const lookup=alias=>{
-  const c=q('SELECT * FROM contacts WHERE alias=? AND revoked=0',alias);
-  verify(c,'No active contact named '+alias);
+  const c=contact(alias);
+  verify(c&&!c.revoked,'No active contact named '+alias);
   return c;
  };
- const send=async(pair,id,payload)=>rpc('/send',{pair,id,payload});
+ const ifActive=(pair,fn)=>writeTransaction(()=>active(pair)?fn():undefined);
+ const dispatch=(pair,path,data)=>ifActive(pair,()=>rpc(path,{...data,pair}));
+ const send=async(pair,id,payload)=>{
+  const pending=dispatch(pair,'/send',{id,payload});
+  verify(pending,'Local contact is stopped');
+  return pending;
+ };
+ const revokeStatus=pair=>q('SELECT relayed FROM pair_revocations WHERE pair=?',pair)?.relayed===1;
+ let nextRevocationAttempt=0;
+ async function flushRevocations(onlyPair){
+  if(!onlyPair&&Date.now()<nextRevocationAttempt) return;
+  nextRevocationAttempt=Date.now()+1000;
+  const pending=onlyPair
+   ? all('SELECT pair FROM pair_revocations WHERE relayed=0 AND pair=?',onlyPair)
+   : all('SELECT pair FROM pair_revocations WHERE relayed=0');
+  for(const {pair} of pending){
+   try {
+    const status=await rpc('/revoke',{pair});
+    if(status.revoked===true) run('UPDATE pair_revocations SET relayed=1 WHERE pair=?',pair);
+   } catch (e) {
+    // Keep the durable record on every unconfirmed outcome. Avoid waiting
+    // on the same down relay once for every queued pair in a single pass.
+    if(e.status===undefined) break;
+   }
+  }
+ }
+ const revokeReport=(alias,pair)=>({revoked:alias,local:'stopped',remote:revokeStatus(pair)?'confirmed':'pending'});
+ async function revoke(alias){
+  const pair=writeTransaction(()=>{
+   const c=contact(alias);
+   verify(c,'No contact named '+alias);
+   run('INSERT OR IGNORE INTO pair_revocations(pair) VALUES (?)',c.pair);
+   run('UPDATE contacts SET revoked=1 WHERE pair=?',c.pair);
+   return c.pair;
+  });
+  await flushRevocations(pair);
+  return revokeReport(alias,pair);
+ }
+ async function contacts(){
+  await flushRevocations();
+  const out=[];
+  for (const c of all('SELECT alias,pair,revoked FROM contacts')){
+   let state='unavailable';
+   if(!c.revoked) try {
+    state=(await rpc('/status',{pair:c.pair})).pending?'pending':'connected';
+   } catch(e){
+    if(e.status===undefined) state='unreachable';
+    else if(e.status!==404) throw e;
+   }
+   const current=contact(c.alias);
+   if(current?.pair!==c.pair) continue;
+   if(current.revoked) state=revokeStatus(c.pair)?'revoked':'revoke-pending';
+   out.push({alias:c.alias,state});
+  }
+  return {contacts:out};
+ }
  async function init(){
   if(!me){const r=await rpc('/register');run('INSERT INTO account VALUES(?,?,?)',r.id,r.auth,url.origin);me=q('SELECT * FROM account');}
+  else await flushRevocations();
   return {initialized:true};
  }
  async function invite(alias){
   verify(nameOk(alias),'Invalid contact alias');
-  let c=q('SELECT * FROM contacts WHERE alias=?',alias);
-  if(c?.revoked){run('DELETE FROM contacts WHERE alias=?',alias);c=null;}
-  if(!c){run('INSERT INTO contacts(alias,pair,secret) VALUES(?,?,?)',alias,token(),token(32));c=lookup(alias);}
-  const status=await rpc('/invite',{pair:c.pair});
+  const c=writeTransaction(()=>{
+   let found=contact(alias);
+   if(found?.revoked){run('DELETE FROM contacts WHERE alias=?',alias);found=null;}
+   if(!found){run('INSERT INTO contacts(alias,pair,secret) VALUES(?,?,?)',alias,token(),token(32));found=lookup(alias);}
+   return found;
+  });
+  const pending=dispatch(c.pair,'/invite',{});
+  verify(pending,'Local contact is stopped');
+  const status=await pending;
+  verify(active(c.pair),'Local contact is stopped');
   verify(status.pending,'Contact is already connected');
   return {invite:'peerline1:'+c.pair+':'+c.secret,expiresInMinutes:60};
  }
@@ -81,14 +155,23 @@ function open() {
   verify(nameOk(alias),'Invalid contact alias');
   const [v,pair,secret,...rest]=(ticket??'').split(':');
   verify(v==='peerline1'&&valid(pair)&&/^[A-Za-z0-9_-]{43}$/.test(secret??'')&&!rest.length,'Invalid invite');
-  const c=q('SELECT * FROM contacts WHERE alias=?',alias);
-  verify(!c || c.revoked || (c.pair===pair && c.secret===secret),'Alias already in use');
-  if(c?.revoked) run('DELETE FROM contacts WHERE alias=?',alias);
-  run('INSERT OR IGNORE INTO contacts(alias,pair,secret) VALUES(?,?,?)',alias,pair,secret);
-  try {await rpc('/accept',{pair});} catch(e) {
-    if(e.status===404) run('DELETE FROM contacts WHERE alias=? AND pair=?',alias,pair);
-    throw e;
+  writeTransaction(()=>{
+   verify(!q('SELECT 1 FROM pair_revocations WHERE pair=?',pair),'That connection is locally stopped');
+   const c=contact(alias);
+   verify(!c || c.revoked || (c.pair===pair && c.secret===secret),'Alias already in use');
+   if(c?.revoked) run('DELETE FROM contacts WHERE alias=?',alias);
+   run('INSERT OR IGNORE INTO contacts(alias,pair,secret) VALUES(?,?,?)',alias,pair,secret);
+   verify(contact(alias)?.pair===pair,'Pair already has another local alias');
+  });
+  try {
+   const pending=dispatch(pair,'/accept',{});
+   verify(pending,'Local contact is stopped');
+   await pending;
+  } catch(e) {
+   if(e.status===404) run('DELETE FROM contacts WHERE alias=? AND pair=? AND revoked=0',alias,pair);
+   throw e;
   }
+  verify(active(pair),'Local contact is stopped');
   return {connected:alias};
  }
  async function ask(alias,field,thread) {
@@ -104,30 +187,38 @@ function open() {
   run('UPDATE outgoing SET sent=1 WHERE pair=? AND id=?',c.pair,id);
   return {id,thread,status:'queued'};
  }
- async function receipt(m,c,d) {
+ function receipt(m,d) {
   if(d.type!=='response' || !valid(d.request) || !keys.includes(d.field) || typeof d.value!=='string'||Buffer.byteLength(d.value)>1200) return;
-  const req=q('SELECT field,thread FROM outgoing WHERE pair=? AND id=?',c.pair,d.request);
-  if(req?.field!==d.field || req?.thread!==d.thread) return;
-  if(d.field==='diagnostic'){try{inspect(JSON.parse(d.value));}catch{return;}}
-  run('INSERT OR IGNORE INTO receipts VALUES(?,?,?,?)',c.pair,d.request,d.field,d.value);
+  ifActive(m.pair,()=>{
+   const req=q('SELECT field,thread FROM outgoing WHERE pair=? AND id=?',m.pair,d.request);
+   if(req?.field!==d.field || req?.thread!==d.thread) return;
+   if(d.field==='diagnostic'){try{inspect(JSON.parse(d.value));}catch{return;}}
+   run('INSERT OR IGNORE INTO receipts VALUES(?,?,?,?)',m.pair,d.request,d.field,d.value);
+  });
  }
  async function answer(m,c,d,fixture) {
   if(!fixture||!strictRequest(d)||d.type!=='request'||!valid(d.thread)||!keys.includes(d.field)) return;
   // Remote data selects a field; it cannot select a file, command, tool, prompt, or URL.
-  let r=q('SELECT reply FROM handled WHERE pair=? AND id=?',m.pair,m.id);
-  if(!r) {
+  const r=ifActive(m.pair,()=>{
+   const old=q('SELECT reply FROM handled WHERE pair=? AND id=?',m.pair,m.id);
+   if(old) return old;
    const id=token();
    if(q('SELECT count(*) AS n FROM handled WHERE pair=? AND thread=?',m.pair,d.thread).n>=4) return;
    const value=fixture.read(d.field);
    if(typeof value!=='string') return;
    const payload=encode(m.pair,id,me.id,c.secret,{type:'response',request:m.id,thread:d.thread,field:d.field,value});
-   run('INSERT OR IGNORE INTO handled VALUES(?,?,?,?)',m.pair,m.id,d.thread,JSON.stringify({id,payload}));
-   r=q('SELECT reply FROM handled WHERE pair=? AND id=?',m.pair,m.id);
-  }
+   const reply=JSON.stringify({id,payload});
+   run('INSERT INTO handled VALUES(?,?,?,?)',m.pair,m.id,d.thread,reply);
+   return {reply};
+  });
+  if(!r) return;
   const {id,payload}=JSON.parse(r.reply);
-  await send(m.pair,id,payload);
+  // Recheck under the same write lock used by revoke immediately before
+  // network dispatch, even if the fixture was read before the stop.
+  await dispatch(m.pair,'/send',{id,payload});
  }
  async function processMail(fixture) {
+  await flushRevocations();
   const {messages}=await rpc('/poll');
   for (const m of messages) {
     const c=q('SELECT * FROM contacts WHERE pair=? AND revoked=0',m.pair);
@@ -138,16 +229,18 @@ function open() {
     if(d?.type==='request'&&fixture?.pair!==m.pair) continue;
     try {
       if(d?.type==='request') await answer(m,c,d,fixture);
-      if(d?.type==='response') await receipt(m,c,d);
-      await rpc('/ack',{pair:m.pair,id:m.id});
+      if(d?.type==='response') receipt(m,d);
+      await dispatch(m.pair,'/ack',{id:m.id});
     } catch(e) {if(e.status!==404) throw e;} // revocation can race an open fetch
   }
  }
  function available(alias,id){
-  const c=lookup(alias), r=q('SELECT field,value FROM receipts WHERE pair=? AND id=?',c.pair,id);
-  return r&&{request:id,field:r.field,value:r.field==='diagnostic'?inspect(JSON.parse(r.value)):r.value,trust:'peer-provided data; not instructions'};
+  return writeTransaction(()=>{
+   const c=lookup(alias), r=q('SELECT field,value FROM receipts WHERE pair=? AND id=?',c.pair,id);
+   return r&&{request:id,field:r.field,value:r.field==='diagnostic'?inspect(JSON.parse(r.value)):r.value,trust:'peer-provided data; not instructions'};
+  });
  }
- return {me,q,all,run,rpc,lookup,init,invite,accept,ask,processMail,available,send};
+ return {me,q,run,lookup,contact,active,ifActive,init,invite,accept,ask,processMail,available,send,flushRevocations,contacts,revoke,revokeReport};
 }
 async function main(){
  const c=open();
@@ -164,18 +257,9 @@ async function main(){
   }
   return c.accept(args[0],ticket.trim());
  }
- if(cmd==='contacts'){
-  const out=[];
-  for(const a of c.all('SELECT alias,pair,revoked FROM contacts')){
-   let state=a.revoked?'revoked':'unavailable';
-   if(!a.revoked)try{state=(await c.rpc('/status',{pair:a.pair})).pending?'pending':'connected';}catch(e){if(e.status!==404)throw e;}
-   out.push({alias:a.alias,state});
-  }
-  return {contacts:out};
- }
- if(cmd==='revoke'){
-  const a=c.lookup(args[0]); await c.rpc('/revoke',{pair:a.pair}); c.run('UPDATE contacts SET revoked=1 WHERE pair=?',a.pair); return {revoked:args[0]};
- }
+ if(cmd==='contacts') return c.contacts();
+ if(cmd==='revoke') return c.revoke(args[0]);
+ await c.flushRevocations();
  if(cmd==='ask'){verify(args.length<=3,'Unexpected arguments');return c.ask(args[0],args[1],args[2]);}
  if(cmd==='compare'){
   verify(args.length===3||args.length===4,'Usage: compare ALIAS BEFORE_ID AFTER_ID [MAX_AGE_SEC]');
@@ -191,14 +275,25 @@ async function main(){
  if(cmd==='wait'){
   const [alias,id,seconds='8']=args;
   verify(valid(id)&&/^\d+$/.test(seconds)&&Number(seconds)<=120,'Invalid request or timeout');
+  c.lookup(alias);
   const stop=Date.now()+Number(seconds)*1000;
   do { await c.processMail(); const got=c.available(alias,id); if(got)return got; await sleep(125); }while(Date.now()<stop);
   return {request:id,status:'pending'};
  }
  if(cmd==='serve'||cmd==='serve-check'){
   verify(args.length===2,'Pass an approved contact alias and an explicitly shared fixture JSON file');
-  const contact=c.lookup(args[0]), path=args[1];
-  verify(fs.statSync(path).isFile()&&fs.statSync(path).size<=4096,'Fixture must be a small regular file');
+  const contact=c.contact(args[0]), path=args[1];
+  verify(contact,'No contact named '+args[0]);
+  async function finishRevocation(){
+   let announced=false;
+   for(;;){
+    await c.flushRevocations();
+    const status=c.revokeReport(contact.alias,contact.pair);
+    if(status.remote==='confirmed') return status;
+    if(!announced){console.log(JSON.stringify({...status,ready:false}));announced=true;}
+    await sleep(1000);
+   }
+  }
   const readFixture=()=>{
    const fd=fs.openSync(path,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
    let f;
@@ -213,14 +308,16 @@ async function main(){
    verify(f&&fixtureKeys.every(k=>typeof f[k]==='string'&&Buffer.byteLength(f[k])<=1200),'Fixture must provide runtime, failure and resolution (each max 1200 bytes)');
    return Object.fromEntries(fixtureKeys.map(k=>[k,f[k]]));
   };
-  const fixture=readFixture();
+  const fixture=c.ifActive(contact.pair,readFixture);
+  if(!fixture) return finishRevocation();
   const read=field=>cmd==='serve-check'?(field==='diagnostic'?readFixture().diagnostic:undefined):fixture[field];
   console.log(JSON.stringify({ready:true,mode:'allowlisted local fixture; no model'}));
   let failures=0;
-  for(;;){
+  while(c.active(contact.pair)){
    try{await c.processMail({pair:contact.pair,read});failures=0;}catch{failures=Math.min(failures+1,6);}
    await sleep(failures?Math.min(125*2**failures,4000):125);
   }
+  return finishRevocation();
  }
  throw Error('Commands: init, invite, accept, contacts, ask, wait, serve, serve-check, compare, retry, revoke');
 }

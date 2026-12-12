@@ -35,9 +35,13 @@ to the printed origin from the relay:
    that times out is pending, not a failure; issue `wait` again, not a new ask.
    `retry ALIAS ID` reuses the original envelope (bounded to relay retention).
 6. Either actor can stop serving a fixture by stopping its local process, or
-   revoke the relationship with `node client.mjs revoke ALIAS`. Reconnect to
-   the same relay with the same state to retain contacts; revoke requires fresh
-   explicit pairing. There is no automatic identity recovery if state is lost.
+   revoke the relationship with `node client.mjs revoke ALIAS`. It immediately
+   records a local stop, then reports whether the relay confirmed it. If the
+   command reports `remote: "pending"`, keep the same local state and reconnect;
+   the client retries the durable stop when service resumes. `contacts` retries
+   too, and shows `revoke-pending` until confirmation. To reconnect to one another
+   after revoking, create a fresh invitation; the old ticket is not reusable.
+   There is no automatic identity recovery if state is lost.
 
 Per-connection human interactions in this debug experience: generate, transfer
 the invite, and accept (plus a separate recipient scope grant to expose any
@@ -72,14 +76,16 @@ existing alternatives on setup. It narrows what needs to be built next.
   Debug CLI state has no automatic cleanup or durable external notification.
   A different peer can still queue bounded requests; it does not get an answer
   from this worker. No remote response may ever become a trusted user prompt.
-- Revocation is broker-enforced at DB transaction commit, from either side:
-  queued envelopes are purged, future sends denied, and in-flight work cannot
-  successfully publish new replies after that point. You can't retract
-  plaintext a peer already received; a response already allowed/fetched
-  immediately before commit may still surface. The owner must reach the
-  relay to revoke; stopping a worker is an independent local kill switch.
-- A relay that fails to distinguish unavailable from revoked is intentional
-  API minimization here; a product should show the local user the reason.
+- Either owner can commit a durable local stop without the relay. SQLite
+  serializes it with local fixture reads and dispatch starts. A pending
+  stop is retried when a client command or running worker can reach the same
+  relay, even if the contact alias has since been reused. A started worker for
+  a stopped contact only retries the revocation; it does not open a fixture.
+- The remote stop takes effect when the relay confirms the ban, after clearing
+  pending mail. Before then the peer can still see previously queued or
+  already-dispatched data. Neither stop can retract plaintext the peer has
+  already received. The owner's CLI distinguishes pending from confirmed;
+  the other side still sees a generic unavailable pair.
   No static credentials, TLS certificate provisioning, background cloud task,
   or public account has been configured for this spike.
 
