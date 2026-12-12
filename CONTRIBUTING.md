@@ -6,3 +6,6 @@
 - No remote shell, arbitrary peer-supplied paths, permission relay, or opening production endpoints in the prototype. Get a second review before enabling cross-network exposure or shipping any release.
 - Do not silently change global client configuration. Use disposable directories and project-local integration for development.
 - No hosted deployment or telemetry; no access to other people's machines without their active opt-in.
+
+Changes to `main` go through a pull request with passing macOS and Linux tests.
+Use an imperative commit summary that describes what the change does.
