@@ -68,10 +68,16 @@ const server = http.createServer(async (req,res)=>{
         const p=pairFor(d.pair,me);
         out={self:me,peer:p.a===me?p.b:p.a,pending:!p.b};
       } else if (req.url==='/revoke') {
-        pairFor(d.pair,me);
-        db.exec('BEGIN');
-        try { run('UPDATE pairs SET banned=1 WHERE id=?',d.pair); run('DELETE FROM mail WHERE pair=?',d.pair); db.exec('COMMIT'); }
-        catch(e) {db.exec('ROLLBACK');throw e;}
+        if (!valid(d.pair)) fail(400,'Invalid pair');
+        // Either participant can confirm the ban even if an earlier attempt
+        // committed before its response was lost. No outsider gets that receipt.
+        const p=get('SELECT id,banned FROM pairs WHERE id=? AND (a=? OR b=?)',d.pair,me,me);
+        if (!p) fail(404,'Pair is unavailable');
+        if (!p.banned) {
+          db.exec('BEGIN');
+          try { run('UPDATE pairs SET banned=1 WHERE id=?',d.pair); run('DELETE FROM mail WHERE pair=?',d.pair); db.exec('COMMIT'); }
+          catch(e) {db.exec('ROLLBACK');throw e;}
+        }
         out={revoked:true};
       } else if (req.url==='/send') {
         const p=pairFor(d.pair,me), dst=p.a===me?p.b:p.a;
