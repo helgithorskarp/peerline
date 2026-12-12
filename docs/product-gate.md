@@ -59,3 +59,21 @@ messages on their own are not differentiation.
   messenger. If there is no spontaneous use, stop. An unrelated team
   repeating the benefit is stronger evidence than a successful family
   demo or a synthetic benchmark.
+
+## Decision after the matched-helper test
+
+**Stop standalone messenger development.** The
+[reproducible comparison](../benchmarks/coopagents) found that the unchanged
+Coopagents 1.0.0 collaboration service and our direct control produced the
+same typed synthetic answers before and after the local change, with the
+same committed head. The existing service kept replies on the request across
+process restarts and denied the revoked peer's subsequent read/reply.
+An approved summary also got the correct answer once refreshed. This
+removes the technical reason to build a separate network for that check.
+
+The comparison was local, no model, no stock provider integration, no
+real-world onboarding or use. It is not evidence that an incumbent is
+universally easier, or that users want the remaining helper. Do not expand
+the network to find a use case. Revisit a one-shot checked answer only when
+there is a real recurring blocker an existing summary or check does not
+cover, and let it ride an existing connection first.
