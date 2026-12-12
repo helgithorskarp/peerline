@@ -1,6 +1,6 @@
 # Competitive research — 2026-12-12
 
-Read the product repositories, protocol documentation, and the prior private “When an agent's answer changes” study (including its deterministic WatchDemo). Results here are source-verified, not claims of hands-on competitor testing.
+Read the product repositories, protocol documentation, and reviewed a deterministic synthetic retry example. Results here are source-verified, not claims of hands-on competitor testing.
 
 | Candidate | What it already has | Concrete remaining friction |
 |---|---|---|

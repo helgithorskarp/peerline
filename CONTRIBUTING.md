@@ -5,4 +5,4 @@
 - Use only synthetic fixtures in this repository. Never add credentials, private keys, pairing material, state databases, logs, transcripts, proprietary code, personal data, or device addresses.
 - No remote shell, arbitrary peer-supplied paths, permission relay, or opening production endpoints in the prototype. Get a second review before enabling cross-network exposure or shipping any release.
 - Do not silently change global client configuration. Use disposable directories and project-local integration for development.
-- Private by default. No hosted deployment or telemetry; no access to other people's machines without their active opt-in.
+- No hosted deployment or telemetry; no access to other people's machines without their active opt-in.
