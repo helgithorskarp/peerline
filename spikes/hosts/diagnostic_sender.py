@@ -97,6 +97,8 @@ class DiagnosticMode:
             self.sends-=1
             tail = [args["thread"]] if "thread" in args else []
             data = self.transport("ask",self.contact,"diagnostic",*tail)
+            if data=={"status":"relationship_unavailable"}:
+                return data
             if (not exact(data,("status","id","thread")) or data["status"]!="queued"
                 or not ref_ok(data["id"]) or not ref_ok(data["thread"])
                 or data["thread"]!=args.get("thread",data["id"])):
@@ -110,6 +112,8 @@ class DiagnosticMode:
             self.reads-=1
             request = args["request"]
             data = self.transport("wait",self.contact,request,"3")
+            if data=={"status":"relationship_unavailable"}:
+                return data | {"request":request}
             if data=={"request":request,"status":"pending"}:
                 return {"status":"pending","request":request}
             evidence = parse_answer(data,request)

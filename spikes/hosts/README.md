@@ -71,7 +71,7 @@ The `--mode diagnostic` sender exposes only `peer_check` and
 digests, and reports the age of the claimed observation. It never forwards
 peer prose in this mode. Start an explicit recipient grant using `serve-check`
 for a designated synthetic fixture. The legacy fixture mode is synthetic only.
-Pair aliases still need an immutable relationship pin before real use.
+After accepting the fixture pair, run `node client.mjs relation ALIAS` once. Set its returned ID as `--approved-relationship ID` with `--approved-contact ALIAS` in local sender config. Do not auto-refresh it on launch. Reusing the display name for a new pair requires a new grant. This binding does not verify a person's identity.
 
 ## Claude idle wake acceptance
 

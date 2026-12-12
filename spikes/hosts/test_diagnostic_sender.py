@@ -11,7 +11,7 @@ import unittest
 from diagnostic_sender import CHECK, CORE_FIELDS, VERIFY_TEXT, digest, parse_answer
 from test_adapter import Rpc, ROOT
 
-TRANSPORT = Path(os.environ.get("PEERLINE_TEST_TRANSPORT", ROOT.parent / "transport")).resolve()
+TRANSPORT = Path(os.environ.get("PEERLINE_TEST_TRANSPORT",ROOT.parent / "transport")).resolve()
 
 class TestSchema(unittest.TestCase):
     def test_reject_malformed_and_unstructured(self):
@@ -71,7 +71,8 @@ class TestWire(unittest.TestCase):
             self.addCleanup(worker.p.terminate)
             self.assertTrue(worker.read()["ready"])
             host=Rpc([sys.executable,str(ROOT/"sender.py"),"--client",client,"--state",str(a),
-                      "--relay",origin,"--approved-contact","synthetic-peer","--mode","diagnostic"])
+                      "--relay",origin,"--approved-contact","synthetic-peer","--approved-relationship",
+                      cli(a,"relation","synthetic-peer")["relationship"],"--mode","diagnostic"])
             self.addCleanup(host.close)
             host.call("initialize",{"protocolVersion":"2025-06-18"})
             host.notify("notifications/initialized")
@@ -118,6 +119,10 @@ class TestWire(unittest.TestCase):
             self.assertEqual(cli(a,"wait","synthetic-peer",shared["id"],"3")["value"],"CANARY-PLAINTEXT")
             self.assertEqual(result("peer_read_check",{"request":shared["id"]}),
                              {"status":"unavailable","request":shared["id"]})
+            cli(a,"revoke","synthetic-peer")
+            self.assertEqual(result("peer_check",{"check":CHECK}),{"status":"relationship_unavailable"})
+            self.assertEqual(result("peer_read_check",{"request":ask["request"]}),
+                             {"status":"relationship_unavailable","request":ask["request"]})
 
 if __name__=="__main__":
     unittest.main(verbosity=2)

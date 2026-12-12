@@ -91,7 +91,13 @@ const server = http.createServer(async (req,res)=>{
         }
         out={queued:true};
       } else if (req.url==='/poll') {
-        out={messages:rows('SELECT mail.pair,mail.id,mail.src,mail.payload FROM mail JOIN pairs ON mail.pair=pairs.id WHERE dst=? AND ack=0 AND banned=0 ORDER BY mail.time,mail.id LIMIT 32',me)};
+        const prefix='SELECT mail.pair,mail.id,mail.src,mail.payload FROM mail JOIN pairs ON mail.pair=pairs.id WHERE dst=? AND ack=0 AND banned=0';
+        const order=' ORDER BY mail.time,mail.id LIMIT 32';
+        if (d.pair===undefined) out={messages:rows(prefix+order,me)};
+        else {
+          pairFor(d.pair,me);
+          out={messages:rows(prefix+' AND mail.pair=?'+order,me,d.pair)};
+        }
       } else if (req.url==='/ack') {
         pairFor(d.pair,me);
         if (!valid(d.id)) fail(400,'Invalid id');
