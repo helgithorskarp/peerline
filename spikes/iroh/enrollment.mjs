@@ -28,10 +28,10 @@ function readKey(path){
   return key;
  }finally{fs.closeSync(fd);}
 }
-export function endpointKey(dir){
+export function endpointKey(dir,existingOnly=false){
  ownedState(dir);
  const permanent=join(dir,'endpoint.key');
- try{return readKey(permanent);}catch(e){if(e.code!=='ENOENT')throw e;}
+ try{return readKey(permanent);}catch(e){if(e.code!=='ENOENT'||existingOnly)throw e;}
  const tmp=join(dir,'.new-key-'+randomBytes(16).toString('hex'));
  const fd=fs.openSync(tmp,flags.O_CREAT|flags.O_EXCL|flags.O_WRONLY|flags.O_NOFOLLOW,0o600);
  const generated=Buffer.from(SecretKey.generate().toBytes());
