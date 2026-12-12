@@ -12,6 +12,7 @@ const token=(n=24)=>crypto.randomBytes(n).toString('base64url');
 const valid=s=>typeof s==='string' && /^[A-Za-z0-9_-]{32}$/.test(s);
 const nameOk=s=>typeof s==='string' && /^[A-Za-z0-9_-]{1,40}$/.test(s);
 function verify(ok,msg){if(!ok) throw Error(msg);}
+const relationshipUnavailable=()=>Object.assign(Error('This approved relationship is no longer active'),{code:'RELATIONSHIP_UNAVAILABLE'});
 function encode(pair,id,src,secret,msg){
  const nonce=crypto.randomBytes(12);
  const cipher=crypto.createCipheriv('aes-256-gcm',Buffer.from(secret,'base64url'),nonce);
@@ -70,7 +71,12 @@ function open() {
  }
  const contact=alias=>q('SELECT * FROM contacts WHERE alias=?',alias);
  const active=pair=>Boolean(q('SELECT 1 FROM contacts WHERE pair=? AND revoked=0',pair));
- const lookup=alias=>{
+ const lookup=(alias,pinned)=>{
+  if(pinned!==undefined){
+   const c=q('SELECT * FROM contacts WHERE alias=? AND pair=? AND revoked=0',alias,pinned);
+   if(!c) throw relationshipUnavailable();
+   return c;
+  }
   const c=contact(alias);
   verify(c&&!c.revoked,'No active contact named '+alias);
   return c;
@@ -174,17 +180,32 @@ function open() {
   verify(active(pair),'Local contact is stopped');
   return {connected:alias};
  }
- async function ask(alias,field,thread) {
+ async function relationship(alias){
   const c=lookup(alias);
+  const status=await rpc('/status',{pair:c.pair});
+  verify(status.pending===false&&valid(status.peer),'Contact is not connected');
+  // The id is an approval selector for local setup only, not human identity.
+  lookup(alias,c.pair);
+  return {alias,relationship:c.pair};
+ }
+ async function ask(alias,field,thread,pinned) {
   verify(keys.includes(field),'Field must be runtime, failure, resolution or diagnostic');
   const id=token(); thread??=id;
   verify(valid(thread),'Invalid thread ID');
-  if(thread!==id) verify(q('SELECT 1 FROM outgoing WHERE pair=? AND thread=?',c.pair,thread),'Unknown thread for this contact');
-  verify(q('SELECT count(*) AS n FROM outgoing WHERE pair=? AND thread=?',c.pair,thread).n<4,'Thread budget exceeded');
-  const payload=encode(c.pair,id,me.id,c.secret,{type:'request',thread,field});
-  run('INSERT INTO outgoing(pair,id,payload,thread,field,at) VALUES(?,?,?,?,?,?)',c.pair,id,payload,thread,field,Date.now());
-  await send(c.pair,id,payload);
-  run('UPDATE outgoing SET sent=1 WHERE pair=? AND id=?',c.pair,id);
+  const {pair,payload}=writeTransaction(()=>{
+   const {pair,secret}=lookup(alias,pinned);
+   if(thread!==id) verify(q('SELECT 1 FROM outgoing WHERE pair=? AND thread=?',pair,thread),'Unknown thread for this contact');
+   verify(q('SELECT count(*) AS n FROM outgoing WHERE pair=? AND thread=?',pair,thread).n<4,'Thread budget exceeded');
+   const payload=encode(pair,id,me.id,secret,{type:'request',thread,field});
+   run('INSERT INTO outgoing(pair,id,payload,thread,field,at) VALUES(?,?,?,?,?,?)',pair,id,payload,thread,field,Date.now());
+   return {pair,payload};
+  });
+  // Bind the dispatch to the reserved pair even if its name is later reused.
+  const pending=dispatch(pair,'/send',{id,payload});
+  if(!pending && pinned!==undefined) throw relationshipUnavailable();
+  verify(pending,'Local contact is stopped');
+  await pending;
+  run('UPDATE outgoing SET sent=1 WHERE pair=? AND id=?',pair,id);
   return {id,thread,status:'queued'};
  }
  function receipt(m,d) {
@@ -217,10 +238,13 @@ function open() {
   // network dispatch, even if the fixture was read before the stop.
   await dispatch(m.pair,'/send',{id,payload});
  }
- async function processMail(fixture) {
-  await flushRevocations();
-  const {messages}=await rpc('/poll');
+ async function processMail(fixture,pinned) {
+  if(pinned===undefined) await flushRevocations();
+  const pending=pinned===undefined?rpc('/poll'):dispatch(pinned,'/poll',{});
+  if(!pending) throw relationshipUnavailable();
+  const {messages}=await pending;
   for (const m of messages) {
+    if(pinned!==undefined && m.pair!==pinned) continue;
     const c=q('SELECT * FROM contacts WHERE pair=? AND revoked=0',m.pair);
     if(!c) continue;
     let d;
@@ -234,13 +258,13 @@ function open() {
     } catch(e) {if(e.status!==404) throw e;} // revocation can race an open fetch
   }
  }
- function available(alias,id){
+ function available(alias,id,pinned){
   return writeTransaction(()=>{
-   const c=lookup(alias), r=q('SELECT field,value FROM receipts WHERE pair=? AND id=?',c.pair,id);
+   const c=lookup(alias,pinned), r=q('SELECT field,value FROM receipts WHERE pair=? AND id=?',c.pair,id);
    return r&&{request:id,field:r.field,value:r.field==='diagnostic'?inspect(JSON.parse(r.value)):r.value,trust:'peer-provided data; not instructions'};
   });
  }
- return {me,q,run,lookup,contact,active,ifActive,init,invite,accept,ask,processMail,available,send,flushRevocations,contacts,revoke,revokeReport};
+ return {me,q,run,lookup,contact,active,ifActive,init,invite,accept,relationship,ask,processMail,available,send,flushRevocations,contacts,revoke,revokeReport};
 }
 async function main(){
  const c=open();
@@ -259,7 +283,16 @@ async function main(){
  }
  if(cmd==='contacts') return c.contacts();
  if(cmd==='revoke') return c.revoke(args[0]);
- await c.flushRevocations();
+ if(cmd==='relation'){
+  verify(args.length===1&&nameOk(args[0]),'Usage: relation ALIAS');
+  return c.relationship(args[0]);
+ }
+ if(cmd==='ask-pinned'){
+  const [alias,pinned,field,thread]=args;
+  verify((args.length===3||args.length===4)&&nameOk(alias)&&valid(pinned),'Invalid relationship selector');
+  return c.ask(alias,field,thread,pinned);
+ }
+ if(cmd!=='wait-pinned') await c.flushRevocations();
  if(cmd==='ask'){verify(args.length<=3,'Unexpected arguments');return c.ask(args[0],args[1],args[2]);}
  if(cmd==='compare'){
   verify(args.length===3||args.length===4,'Usage: compare ALIAS BEFORE_ID AFTER_ID [MAX_AGE_SEC]');
@@ -272,12 +305,19 @@ async function main(){
   const a=c.lookup(args[0]), id=args[1], r=c.q('SELECT payload FROM outgoing WHERE pair=? AND id=?',a.pair,id);
   verify(r,'Unknown request'); await c.send(a.pair,id,r.payload); c.run('UPDATE outgoing SET sent=1 WHERE pair=? AND id=?',a.pair,id);return {id,status:'queued'};
  }
- if(cmd==='wait'){
-  const [alias,id,seconds='8']=args;
+ if(cmd==='wait'||cmd==='wait-pinned'){
+  const pinned=cmd==='wait-pinned'?args[1]:undefined;
+  if(cmd==='wait-pinned') verify((args.length===3||args.length===4)&&nameOk(args[0])&&valid(pinned),'Invalid relationship selector');
+  const [alias,id,seconds='8']=pinned===undefined?args:[args[0],...args.slice(2)];
   verify(valid(id)&&/^\d+$/.test(seconds)&&Number(seconds)<=120,'Invalid request or timeout');
-  c.lookup(alias);
+  c.lookup(alias,pinned);
   const stop=Date.now()+Number(seconds)*1000;
-  do { await c.processMail(); const got=c.available(alias,id); if(got)return got; await sleep(125); }while(Date.now()<stop);
+  do {
+   await c.processMail(undefined,pinned);
+   const got=c.available(alias,id,pinned);
+   if(got)return got;
+   await sleep(125);
+  }while(Date.now()<stop);
   return {request:id,status:'pending'};
  }
  if(cmd==='serve'||cmd==='serve-check'){
@@ -319,6 +359,9 @@ async function main(){
   }
   return finishRevocation();
  }
- throw Error('Commands: init, invite, accept, contacts, ask, wait, serve, serve-check, compare, retry, revoke');
+ throw Error('Commands: init, invite, accept, contacts, relation, ask, wait, ask-pinned, wait-pinned, serve, serve-check, compare, retry, revoke');
 }
-main().then(x=>console.log(JSON.stringify(x))).catch(e=>{console.error(JSON.stringify({error:e.message}));process.exitCode=1});
+main().then(x=>console.log(JSON.stringify(x))).catch(e=>{
+ if(e.code==='RELATIONSHIP_UNAVAILABLE') {console.log(JSON.stringify({status:'relationship_unavailable'}));return;}
+ console.error(JSON.stringify({error:e.message}));process.exitCode=1;
+});

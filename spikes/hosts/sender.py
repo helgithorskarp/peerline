@@ -39,18 +39,23 @@ INSTRUCTIONS = ("Contact only the one peer the local operator already approved, 
 class Sender:
     tools = TOOLS
     instructions = INSTRUCTIONS
-    def __init__(self, node, client, state, relay, contact):
+    def __init__(self, node, client, state, relay, contact, relationship):
         self.node = node
         self.client = client
         self.contact = contact
+        self.relationship = relationship
         self.env = {"PEERLINE_DIR":str(state),"PEERLINE_URL":relay,
                     "PATH":os.defpath}
         self.sends = 0
         self.reads = 0
 
-    def transport(self, *args):
+    def transport(self, action, contact, *args):
+        if action not in ("ask","wait") or contact!=self.contact:
+            return None
         try:
-            r = subprocess.run([self.node,self.client,*args], env=self.env,
+            # The operator pins the exact locally approved relationship. The
+            # model never chooses or sees the selector, including after restart.
+            r = subprocess.run([self.node,self.client,action+"-pinned",self.contact,self.relationship,*args], env=self.env,
                                stdin=subprocess.DEVNULL, capture_output=True, timeout=9, check=True)
             if len(r.stdout) > 8192:
                 raise ValueError("oversized response")
@@ -76,6 +81,8 @@ class Sender:
             self.sends+=1
             extra = [args["thread"]] if "thread" in args else []
             data = self.transport("ask",self.contact,field,*extra)
+            if data=={"status":"relationship_unavailable"}:
+                return data
             if not data or data.get("status") != "queued" or not all(ref_ok(data.get(k)) for k in ("id","thread")):
                 return {"status":"unconfirmed","detail":"The request may have been queued. Do not automatically retry."}
             if data["thread"] != args.get("thread",data["id"]):
@@ -89,6 +96,8 @@ class Sender:
             self.reads+=1
             req = args["request"]
             data = self.transport("wait",self.contact,req,"3")
+            if data=={"status":"relationship_unavailable"}:
+                return data | {"request":req}
             if not data or data.get("request") != req:
                 return {"status":"unavailable","request":req}
             if data.get("status") == "pending":
@@ -146,10 +155,13 @@ def main():
     p.add_argument("--state",type=Path,required=True)
     p.add_argument("--relay",required=True)
     p.add_argument("--approved-contact",required=True)
+    p.add_argument("--approved-relationship",required=True)
     p.add_argument("--mode",choices=["fixture","diagnostic"],default="fixture")
     a = p.parse_args()
     if not ALIAS.fullmatch(a.approved_contact):
         p.error("invalid approved contact")
+    if not ref_ok(a.approved_relationship):
+        p.error("invalid approved relationship")
     node = shutil.which("node")
     if not node or not a.client.is_file() or not a.state.is_dir():
         p.error("Node, a trusted local client script, and an existing private state directory are required")
@@ -162,7 +174,7 @@ def main():
             raise ValueError("invalid relay URL")
     except ValueError:
         p.error("the relay must be HTTPS or a loopback HTTP origin")
-    sender = Sender(node,str(a.client.resolve()),a.state.resolve(),a.relay,a.approved_contact)
+    sender = Sender(node,str(a.client.resolve()),a.state.resolve(),a.relay,a.approved_contact,a.approved_relationship)
     serve(DiagnosticMode(sender.transport,sender.contact) if a.mode=="diagnostic" else sender)
 
 if __name__ == "__main__":
