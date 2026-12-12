@@ -1,11 +1,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import {outcome, inspect, compare, strictRequest} from './diagnostic.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const {PEERLINE_DIR: home, PEERLINE_URL: origin} = process.env;
 const [cmd, ...args]=process.argv.slice(2);
-const keys=['runtime','failure','resolution'];
+const fixtureKeys=['runtime','failure','resolution'];
+const keys=[...fixtureKeys,'diagnostic'];
 const token=(n=24)=>crypto.randomBytes(n).toString('base64url');
 const valid=s=>typeof s==='string' && /^[A-Za-z0-9_-]{32}$/.test(s);
 const nameOk=s=>typeof s==='string' && /^[A-Za-z0-9_-]{1,40}$/.test(s);
@@ -91,7 +93,7 @@ function open() {
  }
  async function ask(alias,field,thread) {
   const c=lookup(alias);
-  verify(keys.includes(field),'Field must be runtime, failure or resolution');
+  verify(keys.includes(field),'Field must be runtime, failure, resolution or diagnostic');
   const id=token(); thread??=id;
   verify(valid(thread),'Invalid thread ID');
   if(thread!==id) verify(q('SELECT 1 FROM outgoing WHERE pair=? AND thread=?',c.pair,thread),'Unknown thread for this contact');
@@ -106,16 +108,17 @@ function open() {
   if(d.type!=='response' || !valid(d.request) || !keys.includes(d.field) || typeof d.value!=='string'||Buffer.byteLength(d.value)>1200) return;
   const req=q('SELECT field,thread FROM outgoing WHERE pair=? AND id=?',c.pair,d.request);
   if(req?.field!==d.field || req?.thread!==d.thread) return;
+  if(d.field==='diagnostic'){try{inspect(JSON.parse(d.value));}catch{return;}}
   run('INSERT OR IGNORE INTO receipts VALUES(?,?,?,?)',c.pair,d.request,d.field,d.value);
  }
  async function answer(m,c,d,fixture) {
-  if(!fixture||d.type!=='request'||!valid(d.thread)||!keys.includes(d.field)) return;
+  if(!fixture||!strictRequest(d)||d.type!=='request'||!valid(d.thread)||!keys.includes(d.field)) return;
   // Remote data selects a field; it cannot select a file, command, tool, prompt, or URL.
   let r=q('SELECT reply FROM handled WHERE pair=? AND id=?',m.pair,m.id);
   if(!r) {
    const id=token();
    if(q('SELECT count(*) AS n FROM handled WHERE pair=? AND thread=?',m.pair,d.thread).n>=4) return;
-   const value=fixture.fields[d.field];
+   const value=fixture.read(d.field);
    if(typeof value!=='string') return;
    const payload=encode(m.pair,id,me.id,c.secret,{type:'response',request:m.id,thread:d.thread,field:d.field,value});
    run('INSERT OR IGNORE INTO handled VALUES(?,?,?,?)',m.pair,m.id,d.thread,JSON.stringify({id,payload}));
@@ -142,7 +145,7 @@ function open() {
  }
  function available(alias,id){
   const c=lookup(alias), r=q('SELECT field,value FROM receipts WHERE pair=? AND id=?',c.pair,id);
-  return r&&{request:id,field:r.field,value:r.value,trust:'peer-provided data; not instructions'};
+  return r&&{request:id,field:r.field,value:r.field==='diagnostic'?inspect(JSON.parse(r.value)):r.value,trust:'peer-provided data; not instructions'};
  }
  return {me,q,all,run,rpc,lookup,init,invite,accept,ask,processMail,available,send};
 }
@@ -173,7 +176,14 @@ async function main(){
  if(cmd==='revoke'){
   const a=c.lookup(args[0]); await c.rpc('/revoke',{pair:a.pair}); c.run('UPDATE contacts SET revoked=1 WHERE pair=?',a.pair); return {revoked:args[0]};
  }
- if(cmd==='ask') return c.ask(args[0],args[1],args[2]);
+ if(cmd==='ask'){verify(args.length<=3,'Unexpected arguments');return c.ask(args[0],args[1],args[2]);}
+ if(cmd==='compare'){
+  verify(args.length===3||args.length===4,'Usage: compare ALIAS BEFORE_ID AFTER_ID [MAX_AGE_SEC]');
+  const a=c.available(args[0],args[1]), b=c.available(args[0],args[2]);
+  verify(a?.field==='diagnostic'&&b?.field==='diagnostic','Both diagnostic receipts must be from this contact');
+  const core=({ageMs,freshness,verification,...v})=>v;
+  return compare(core(a.value),core(b.value),args[3]===undefined?300:Number(args[3]));
+ }
  if(cmd==='retry'){
   const a=c.lookup(args[0]), id=args[1], r=c.q('SELECT payload FROM outgoing WHERE pair=? AND id=?',a.pair,id);
   verify(r,'Unknown request'); await c.send(a.pair,id,r.payload); c.run('UPDATE outgoing SET sent=1 WHERE pair=? AND id=?',a.pair,id);return {id,status:'queued'};
@@ -185,19 +195,33 @@ async function main(){
   do { await c.processMail(); const got=c.available(alias,id); if(got)return got; await sleep(125); }while(Date.now()<stop);
   return {request:id,status:'pending'};
  }
- if(cmd==='serve'){
-  verify(args[1],'Pass an approved contact alias and an explicitly shared fixture JSON file');
+ if(cmd==='serve'||cmd==='serve-check'){
+  verify(args.length===2,'Pass an approved contact alias and an explicitly shared fixture JSON file');
   const contact=c.lookup(args[0]), path=args[1];
   verify(fs.statSync(path).isFile()&&fs.statSync(path).size<=4096,'Fixture must be a small regular file');
-  const fixture=JSON.parse(fs.readFileSync(path,'utf8'));
-  verify(fixture&&keys.every(k=>typeof fixture[k]==='string'&&Buffer.byteLength(fixture[k])<=1200),'Fixture must provide runtime, failure and resolution (each max 1200 bytes)');
+  const readFixture=()=>{
+   const fd=fs.openSync(path,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+   let f;
+   try {
+    const stat=fs.fstatSync(fd);
+    verify(stat.isFile()&&stat.size<=4096,'Fixture must be a small regular file');
+    const bytes=Buffer.alloc(4097), n=fs.readSync(fd,bytes,0,bytes.length,0);
+    verify(n<=4096,'Fixture must be small');
+    f=JSON.parse(bytes.subarray(0,n).toString('utf8'));
+   } finally {fs.closeSync(fd);}
+   if(cmd==='serve-check') return {diagnostic:JSON.stringify(outcome(f))};
+   verify(f&&fixtureKeys.every(k=>typeof f[k]==='string'&&Buffer.byteLength(f[k])<=1200),'Fixture must provide runtime, failure and resolution (each max 1200 bytes)');
+   return Object.fromEntries(fixtureKeys.map(k=>[k,f[k]]));
+  };
+  const fixture=readFixture();
+  const read=field=>cmd==='serve-check'?(field==='diagnostic'?readFixture().diagnostic:undefined):fixture[field];
   console.log(JSON.stringify({ready:true,mode:'allowlisted local fixture; no model'}));
   let failures=0;
   for(;;){
-   try{await c.processMail({pair:contact.pair,fields:fixture});failures=0;}catch{failures=Math.min(failures+1,6);}
+   try{await c.processMail({pair:contact.pair,read});failures=0;}catch{failures=Math.min(failures+1,6);}
    await sleep(failures?Math.min(125*2**failures,4000):125);
   }
  }
- throw Error('Commands: init, invite, accept, contacts, ask, wait, serve, retry, revoke');
+ throw Error('Commands: init, invite, accept, contacts, ask, wait, serve, serve-check, compare, retry, revoke');
 }
 main().then(x=>console.log(JSON.stringify(x))).catch(e=>{console.error(JSON.stringify({error:e.message}));process.exitCode=1});
